@@ -41,12 +41,8 @@ $RECYCLE.BIN/
 #-------------------------
 # These should never be under version control,
 # as it poses a security risk.
-index.php
-.htaccess
 .env
 .vagrant
-robots.txt
-favicon.ico
 Vagrantfile
 
 #-------------------------
@@ -83,12 +79,12 @@ user_guide_src/cilexer/pycilexer.egg-info/*
 tests/coverage*
 
 # Don't save phpunit under version control.
-phpunit
+# phpunit
 
 #-------------------------
 # Composer
 #-------------------------
-# vendor/
+vendor/
 
 #-------------------------
 # IDE / Development Files
@@ -104,15 +100,15 @@ _modules/*
 .idea/
 *.iml
 
-# Netbeans
-nbproject/
-build/
-nbbuild/
-dist/
-nbdist/
-nbactions.xml
-nb-configuration.xml
-.nb-gradle/
+# NetBeans
+/nbproject/
+/build/
+/nbbuild/
+/dist/
+/nbdist/
+/nbactions.xml
+/nb-configuration.xml
+/.nb-gradle/
 
 # Sublime Text
 *.tmlanguage.cache
@@ -128,3 +124,13 @@ nb-configuration.xml
 
 /results/
 /phpunit*.xml
+
+#-------------------------
+# SENSITIVE FILE
+#-------------------------
+public/*
+
+/.htaccess
+/favicon.ico
+/index.php
+/robots.txt
