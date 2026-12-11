@@ -6,7 +6,6 @@ use CodeIgniter\Router\RouteCollection;
  * @var RouteCollection $routes
  */
 $routes->get('/', 'Home::index');
-$routes->options('api/ping', 'PingController::index');
 $routes->head('api/ping', 'PingController::index');
 
 $routes->post('api/receipt/generate', 'ReceiptController::generateReceipt');
@@ -22,7 +21,6 @@ $routes->group('api', ['filter' => 'jwtAuth'], function ($routes) {
   $routes->get('report/summary', 'ReportController::summary');
 });
 
-$routes->resource('branch', ['controller' => 'BranchController']);
 
 $routes->group('api', ['filter' => 'auth'], function ($routes) {
   // Reports endpoint
