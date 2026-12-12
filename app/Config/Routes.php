@@ -6,6 +6,8 @@ use CodeIgniter\Router\RouteCollection;
  * @var RouteCollection $routes
  */
 $routes->get('/', 'Home::index');
+// Health Check
+$routes->get('api/ping', 'PingController::index');
 $routes->head('api/ping', 'PingController::index');
 
 $routes->post('api/receipt/generate', 'ReceiptController::generateReceipt');
