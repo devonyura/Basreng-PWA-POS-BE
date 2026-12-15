@@ -111,7 +111,7 @@ class TransaksiSeeder extends Seeder
       $sushiSoldToday = 0;
 
       $isWeekend = date('N', $start) >= 6;
-      $totalTransaksi = $isWeekend ? rand(20, 65) : rand(30, 45);
+      $totalTransaksi = $isWeekend ? rand(60, 120) : rand(90, 90);
 
       if ($dayIndex % 7 === 0) {
         $paketDay = rand(0, 6);

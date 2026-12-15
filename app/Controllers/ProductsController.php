@@ -72,6 +72,7 @@ class ProductsController extends ResourceController
         p.descriptions,
 
         pv.id as variant_id,
+        pv.variant_name,
         pv.weight_grams,
         pv.price
     ");
@@ -117,6 +118,7 @@ class ProductsController extends ResourceController
       if ($row['variant_id']) {
         $products[$pid]['variants'][] = [
           'variant_id' => $row['variant_id'],
+          'variant_name' => $row['variant_name'],
           'weight_grams' => $row['weight_grams'],
           'price' => $row['price'],
         ];

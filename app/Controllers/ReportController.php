@@ -910,6 +910,374 @@ class ReportController extends ResourceController
   }
 
 
+  public function dailyProductSales()
+  {
+    $db = \Config\Database::connect();
+
+    // 1. Validasi parameter
+    $date = $this->request->getGet('date') ?? date('Y-m-d');
+    $branchId = $this->request->getGet('branch_id');
+
+    $dateObject = \DateTime::createFromFormat('!Y-m-d', $date);
+
+    if (!$dateObject || $dateObject->format('Y-m-d') !== $date) {
+      return $this->failValidationErrors(
+        'Tanggal tidak valid. Gunakan format YYYY-MM-DD.'
+      );
+    }
+
+    if (
+      $branchId !== null &&
+      (!ctype_digit((string) $branchId) || (int) $branchId <= 0)
+    ) {
+      return $this->failValidationErrors('branch_id tidak valid.');
+    }
+
+    $startDate = $date . ' 00:00:00';
+    $endDate = date(
+      'Y-m-d H:i:s',
+      strtotime($date . ' +1 day')
+    );
+
+    // Semua nilai uang diproses dalam satuan sen untuk
+    // menghindari kesalahan pembulatan floating point.
+    $toCents = static function ($amount) {
+      return (int) round((float) $amount * 100);
+    };
+
+    $fromCents = static function ($amount) {
+      return round($amount / 100, 2);
+    };
+
+    $paymentMethods = [
+      'cash',
+      'transfer_bank',
+      'qris',
+      'shopee'
+    ];
+
+    try {
+      // 2. Ambil detail transaksi
+      $sql = "
+            SELECT
+                t.id AS transaction_id,
+                t.reseller_discount,
+                COALESCE(
+                    NULLIF(t.transaction_type, ''),
+                    t.payment_method
+                ) AS payment_method,
+
+                td.id AS detail_id,
+                td.quantity,
+                td.subtotal,
+
+                p.id AS product_id,
+                p.name AS product_name,
+
+                pv.id AS variant_id,
+                pv.variant_name,
+                pv.weight_grams
+
+            FROM transactions t
+            JOIN transaction_details td
+                ON td.transaction_id = t.id
+            JOIN product_variants pv
+                ON pv.id = td.product_variant_id
+            JOIN products p
+                ON p.id = pv.product_id
+
+            WHERE t.date_time >= ?
+              AND t.date_time < ?
+        ";
+
+      $bindings = [$startDate, $endDate];
+
+      if ($branchId !== null) {
+        $sql .= " AND t.branch_id = ?";
+        $bindings[] = (int) $branchId;
+      }
+
+      $sql .= "
+            ORDER BY
+                t.id ASC,
+                td.id ASC
+        ";
+
+      $rows = $db->query($sql, $bindings)->getResultArray();
+
+      // 3. Kelompokkan detail berdasarkan transaksi
+      $transactions = [];
+
+      foreach ($rows as $row) {
+        $transactionId = (int) $row['transaction_id'];
+
+        if (!isset($transactions[$transactionId])) {
+          $transactions[$transactionId] = [
+            'discount' => max(
+              0,
+              (int) $row['reseller_discount']
+            ),
+            'payment_method' => $row['payment_method'],
+            'details' => []
+          ];
+        }
+
+        $transactions[$transactionId]['details'][] = $row;
+      }
+
+      // 4. Inisialisasi summary
+      $summary = [
+        'total_transactions' => count($transactions),
+        'total_products' => 0,
+        'total_variants' => 0,
+        'total_items_sold' => 0,
+        'total_gross_sales' => 0,
+        'total_discount' => 0,
+        'total_net_sales' => 0,
+        'sales_by_payment_method' => array_fill_keys(
+          $paymentMethods,
+          0
+        )
+      ];
+
+      $products = [];
+
+      // 5. Hitung setiap transaksi dan alokasi diskonnya
+      foreach ($transactions as $transactionId => $transaction) {
+        $details = $transaction['details'];
+        $paymentMethod = $transaction['payment_method'];
+
+        $totalGrossCents = 0;
+
+        foreach ($details as $detail) {
+          $totalGrossCents += $toCents($detail['subtotal']);
+        }
+
+        $discountCents = min(
+          $transaction['discount'] * 100,
+          $totalGrossCents
+        );
+
+        $allocatedDiscounts = array_fill(
+          0,
+          count($details),
+          0
+        );
+
+        // Largest remainder method:
+        // memastikan total alokasi diskon tepat sama
+        // dengan nominal diskon transaksi.
+        if ($totalGrossCents > 0 && $discountCents > 0) {
+          $remainders = [];
+          $allocatedTotal = 0;
+
+          foreach ($details as $index => $detail) {
+            $grossCents = $toCents($detail['subtotal']);
+
+            $numerator = $grossCents * $discountCents;
+
+            $allocated = intdiv(
+              $numerator,
+              $totalGrossCents
+            );
+
+            $remainder = $numerator % $totalGrossCents;
+
+            $allocatedDiscounts[$index] = $allocated;
+            $allocatedTotal += $allocated;
+
+            $remainders[] = [
+              'index' => $index,
+              'remainder' => $remainder,
+              'detail_id' => (int) $detail['detail_id']
+            ];
+          }
+
+          $remaining = $discountCents - $allocatedTotal;
+
+          usort($remainders, static function ($a, $b) {
+            if ($a['remainder'] === $b['remainder']) {
+              return $a['detail_id'] <=> $b['detail_id'];
+            }
+
+            return $b['remainder'] <=> $a['remainder'];
+          });
+
+          for ($i = 0; $i < $remaining; $i++) {
+            $index = $remainders[$i]['index'];
+            $allocatedDiscounts[$index]++;
+          }
+        }
+
+        // 6. Agregasi ke tingkat varian dan produk
+        foreach ($details as $index => $detail) {
+          $productId = (int) $detail['product_id'];
+          $variantId = (int) $detail['variant_id'];
+
+          $quantity = (int) $detail['quantity'];
+          $grossCents = $toCents($detail['subtotal']);
+          $discount = $allocatedDiscounts[$index];
+          $netCents = $grossCents - $discount;
+
+          if (!isset($products[$productId])) {
+            $products[$productId] = [
+              'product_id' => $productId,
+              'product_name' => $detail['product_name'],
+              'total_sold' => 0,
+              'gross_sales_cents' => 0,
+              'allocated_discount_cents' => 0,
+              'net_sales_cents' => 0,
+              'sales_by_payment_method_cents' =>
+              array_fill_keys($paymentMethods, 0),
+              'transaction_ids' => [],
+              'variants' => []
+            ];
+          }
+
+          if (!isset($products[$productId]['variants'][$variantId])) {
+            $products[$productId]['variants'][$variantId] = [
+              'variant_id' => $variantId,
+              'variant_name' => !empty($detail['variant_name'])
+                ? $detail['variant_name']
+                : $this->formatProductName(
+                  $detail['product_name'],
+                  $detail['weight_grams']
+                ),
+              'weight_grams' => (int) $detail['weight_grams'],
+              'total_sold' => 0,
+              'gross_sales_cents' => 0,
+              'allocated_discount_cents' => 0,
+              'net_sales_cents' => 0,
+              'sales_by_payment_method_cents' =>
+              array_fill_keys($paymentMethods, 0),
+              'transaction_ids' => []
+            ];
+          }
+
+          // Summary keseluruhan
+          $summary['total_items_sold'] += $quantity;
+          $summary['total_gross_sales'] += $grossCents;
+          $summary['total_discount'] += $discount;
+          $summary['total_net_sales'] += $netCents;
+
+          if (isset($summary['sales_by_payment_method'][$paymentMethod])) {
+            $summary['sales_by_payment_method'][$paymentMethod]
+              += $netCents;
+          }
+
+          // Produk
+          $products[$productId]['total_sold'] += $quantity;
+          $products[$productId]['gross_sales_cents'] += $grossCents;
+          $products[$productId]['allocated_discount_cents'] += $discount;
+          $products[$productId]['net_sales_cents'] += $netCents;
+          $products[$productId]['transaction_ids'][$transactionId] = true;
+
+          if (isset($products[$productId]['sales_by_payment_method_cents'][$paymentMethod])) {
+            $products[$productId]['sales_by_payment_method_cents'][$paymentMethod]
+              += $netCents;
+          }
+
+          // Varian
+          $variant = &$products[$productId]['variants'][$variantId];
+
+          $variant['total_sold'] += $quantity;
+          $variant['gross_sales_cents'] += $grossCents;
+          $variant['allocated_discount_cents'] += $discount;
+          $variant['net_sales_cents'] += $netCents;
+          $variant['transaction_ids'][$transactionId] = true;
+
+          if (isset($variant['sales_by_payment_method_cents'][$paymentMethod])) {
+            $variant['sales_by_payment_method_cents'][$paymentMethod]
+              += $netCents;
+          }
+
+          unset($variant);
+        }
+      }
+
+      // 7. Format hasil akhir
+      $formattedProducts = [];
+
+      foreach ($products as $product) {
+        $summary['total_products']++;
+
+        $formattedVariants = [];
+
+        foreach ($product['variants'] as $variant) {
+          $summary['total_variants']++;
+
+          $formattedVariants[] = [
+            'variant_id' => $variant['variant_id'],
+            'variant_name' => $variant['variant_name'],
+            'weight_grams' => $variant['weight_grams'],
+            'total_sold' => $variant['total_sold'],
+            'total_transactions' => count($variant['transaction_ids']),
+            'gross_sales' => $fromCents($variant['gross_sales_cents']),
+            'allocated_discount' => $fromCents($variant['allocated_discount_cents']),
+            'net_sales' => $fromCents($variant['net_sales_cents']),
+            'sales_by_payment_method' => array_map(
+              $fromCents,
+              $variant['sales_by_payment_method_cents']
+            )
+          ];
+        }
+
+        $formattedProducts[] = [
+          'product_id' => $product['product_id'],
+          'product_name' => $product['product_name'],
+          'total_sold' => $product['total_sold'],
+          'total_transactions' => count($product['transaction_ids']),
+          'gross_sales' => $fromCents($product['gross_sales_cents']),
+          'allocated_discount' => $fromCents($product['allocated_discount_cents']),
+          'net_sales' => $fromCents($product['net_sales_cents']),
+          'sales_by_payment_method' => array_map(
+            $fromCents,
+            $product['sales_by_payment_method_cents']
+          ),
+          'variants' => $formattedVariants
+        ];
+      }
+
+      // 8. Format summary
+      $summary['total_gross_sales'] =
+        $fromCents($summary['total_gross_sales']);
+
+      $summary['total_discount'] =
+        $fromCents($summary['total_discount']);
+
+      $summary['total_net_sales'] =
+        $fromCents($summary['total_net_sales']);
+
+      $summary['sales_by_payment_method'] = array_map(
+        $fromCents,
+        $summary['sales_by_payment_method']
+      );
+
+      return $this->respond([
+        'status' => 'success',
+        'meta' => [
+          'report_date' => $date,
+          'branch_id' => $branchId !== null
+            ? (int) $branchId
+            : null,
+          'generated_at' => date('Y-m-d H:i:s')
+        ],
+        'summary' => $summary,
+        'data' => $formattedProducts
+      ]);
+    } catch (\Throwable $e) {
+      log_message(
+        'error',
+        'Daily Product Sales Report Error: ' . $e->getMessage()
+      );
+
+      return $this->failServerError(
+        'Gagal mengambil laporan penjualan produk.'
+      );
+    }
+  }
+
+
   public function formatProductName($name, $weight)
   {
     if (!$weight || $weight == 0) return $name;

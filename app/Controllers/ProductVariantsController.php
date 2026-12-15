@@ -48,6 +48,7 @@ class ProductVariantsController extends ResourceController
 
     $insertData = [
       'product_id'   => $data['product_id'] ?? null,
+      'variant_name' => $data['variant_name'] ?? null,
       'weight_grams' => $data['weight_grams'] ?? null,
       'price'        => $data['price'] ?? null,
     ];
@@ -92,6 +93,7 @@ class ProductVariantsController extends ResourceController
 
     $updateData = [
       'product_id'   => $data['product_id'] ?? null,
+      'variant_name' => $data['variant_name'] ?? null,
       'weight_grams' => $data['weight_grams'] ?? null,
       'price'        => $data['price'] ?? null,
     ];

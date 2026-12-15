@@ -29,6 +29,10 @@ $routes->group('api', ['filter' => 'auth'], function ($routes) {
   $routes->get('reports/daily', 'ReportsController::daily');
   $routes->get('reports/range', 'ReportsController::range');
   $routes->get('reports/monthly', 'ReportsController::monthly');
+  $routes->get(
+    'report/daily-product-sales',
+    'ReportController::dailyProductSales'
+  );
 
   $routes->get('report/sendDailyReport', 'ReportController::sendDailyReport');
   $routes->get('report/sendDailyReport/(:num)', 'ReportController::sendDailyReport/$1');
